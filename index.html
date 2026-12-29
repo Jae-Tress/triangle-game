@@ -16,7 +16,10 @@ body{font:400 16px/24px "Schibsted Grotesk",system-ui,sans-serif;color:var(--ink
 canvas{position:fixed;inset:0;width:100%;height:100%}
 header{position:fixed;top:max(16px,env(safe-area-inset-top));left:var(--pad);right:var(--pad);display:flex;justify-content:space-between;align-items:center}
 a{display:flex;align-items:center;gap:12px;min-height:44px;color:inherit;font-weight:600;letter-spacing:-.03em;text-decoration:none;border-radius:6px}
-a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+header div{display:flex;align-items:center}
+button{width:44px;height:44px;margin:0 -10px 0 6px;padding:10px;border:0;border-radius:6px;background:none;color:var(--muted);cursor:pointer}
+button svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+a:focus-visible,button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 a svg{width:24px;fill:currentColor}
 #score{font-size:28px;font-weight:600;letter-spacing:-.02em}
 #best{color:var(--muted);font-size:14px;margin-right:12px}
@@ -32,7 +35,8 @@ p{color:var(--muted)}
 <canvas id="c" role="img" aria-label="A glowing triangle jumping over obstacles"></canvas>
 <header>
   <a id="home" href="https://jaetress.com/" aria-label="jae tress, home"><svg viewBox="0 0 100 100" aria-hidden="true"><path fill-rule="evenodd" d="M57.79 19.5L90.21 75.64A9 9 0 0 1 82.41 89.14L17.59 89.14A9 9 0 0 1 9.79 75.64L42.21 19.5A9 9 0 0 1 57.79 19.5ZM71 61.43A21 21 0 1 0 29 61.43A21 21 0 1 0 71 61.43ZM60.5 61.43A10.5 10.5 0 1 0 39.5 61.43A10.5 10.5 0 1 0 60.5 61.43Z"/></svg>jae tress</a>
-  <div><span id="best"></span><span id="score">0</span></div>
+  <div><span id="best"></span><span id="score">0</span>
+    <button id="mute" type="button" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path id="waves" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path id="cross" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button></div>
 </header>
 <div id="msg" role="status"><h1 id="head"></h1><p id="sub"></p></div>
 
@@ -45,7 +49,7 @@ const touch = matchMedia('(pointer: coarse)').matches
 // ---- Tuning ----
 const GRAVITY = 2150, JUMP = 688, HOP = 340   // HOP: upward speed left after an early release
 const SLOW = 270, FAST = 560, ACCEL = 4.5     // units per second
-const TURNS = calm ? 1 / 3 : 2                // spins per full jump
+const SPIN = 1                                // thirds of a turn per jump
 const DAY_EVERY = 250                         // points between night and daylight
 const K = .56, PX = 72, HIT = 13              // triangle scale, position, collision radius
 
@@ -67,7 +71,7 @@ const col = (k, a = 1) => `rgba(${PAL[k][0].map((v, i) => Math.round(v + (PAL[k]
 let W, H, S, dpr, floor, glow
 let mode = 'idle', since = 0, day = 0, scroll = 0, speed = 0, score = 0, shown = -1, best = 0
 let y = 0, vy = 0, ang = 0, target = 0, ground = 0, air = false, held = false, pressed = -9, now = 0
-let things = [], gap = 0, pulse = 0
+let things = [], gap = 0, pulse = 0, noon = 0
 try { best = +localStorage.getItem('triangle-best') || 0 } catch {}
 
 function resize() {
@@ -101,22 +105,55 @@ function say(head, sub) {
 const verb = touch ? 'Tap' : 'Press space'
 const showBest = () => $('best').textContent = best ? 'best ' + best : ''
 
-// ---- Moves ----
-// Spin at whatever rate lands flat. The mark repeats every 120°, so any third of a turn is a flat landing.
-function aim(turn) {
-  const left = airtime()
-  target = turn ? ang + turn : Math.max(1, Math.round((ang + left * TURNS * THIRD * 3 / (2 * JUMP / GRAVITY)) / THIRD)) * THIRD
+// ---- Sound: a few short tones, made on the spot ----
+let audio, muted = false
+try { muted = localStorage.getItem('triangle-muted') === '1' } catch {}
+function wake() {                             // browsers only allow sound after a tap or key press
+  audio ??= new (window.AudioContext || webkitAudioContext)()
+  if (audio.state !== 'running') audio.resume().catch(() => {})
 }
+function tone(from, to, length, volume, wait = 0, type = 'sine') {
+  if (!audio || muted) return
+  const o = audio.createOscillator(), v = audio.createGain(), t = audio.currentTime + wait
+  o.type = type
+  o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + length)
+  v.gain.setValueAtTime(.0001, t); v.gain.exponentialRampToValueAtTime(volume, t + .006)
+  v.gain.exponentialRampToValueAtTime(.0001, t + length)
+  o.connect(v).connect(audio.destination); o.start(t); o.stop(t + length + .02)
+}
+const click = (wait = 0) => tone(1900, 240, .03, .12, wait, 'triangle')
+const sfx = {
+  on() { click(); for (const w of [.04, .14, .28]) tone(220, 233, w > .2 ? .35 : .05, .07, w, 'triangle') },
+  jump() { tone(290, 500, .14, .13) },
+  land() { tone(150, 70, .09, .16) },
+  hundred() { tone(660, 660, .1, .09); tone(990, 990, .22, .09, .09) },
+  room() { click(); tone(330, 440, .4, .05, .03) },
+  crash() { click(); tone(300, 55, .5, .2, .02, 'triangle') }
+}
+function showMute() {
+  $('mute').setAttribute('aria-pressed', muted); $('waves').style.display = muted ? 'none' : ''
+  $('cross').style.display = muted ? '' : 'none'
+}
+function toggleMute() {
+  muted = !muted; showMute(); wake(); click()
+  try { localStorage.setItem('triangle-muted', muted ? '1' : '0') } catch {}
+}
+
+// ---- Moves ----
+// The mark repeats every 120°, so any whole number of thirds lands flat. The rate follows from the time left in the air.
+const aim = () => { target = SPIN * THIRD }
+// Eased, so the turn starts and settles softly
+const turn = () => { const u = target ? ang / target : 0; return target * u * u * (3 - 2 * u) }
 const airtime = () => (vy + Math.sqrt(Math.max(0, vy * vy + 2 * GRAVITY * (y - ground)))) / GRAVITY
 
 function jump() {
   vy = JUMP; air = true; pressed = -9; ang = 0
-  aim(TURNS * THIRD * 3)
+  aim(); sfx.jump()
   if (!held) release()
 }
 function release() {
   held = false
-  if (mode === 'run' && air && vy > HOP) { vy = HOP; aim() }
+  if (mode === 'run' && air && vy > HOP) { vy = HOP }
 }
 function press() {
   if (held) return
@@ -126,15 +163,15 @@ function press() {
   else if (mode === 'idle' || since > .45) start()
 }
 function drop() {
-  if (mode === 'run' && air && vy > -JUMP) { vy = -JUMP; aim() }
+  if (mode === 'run' && air && vy > -JUMP) { vy = -JUMP }
 }
 function start() {
   mode = 'run'; since = score = y = vy = ang = target = ground = pulse = 0
   air = false; things = []; speed = SLOW; gap = 260
-  pressed = -9; say()
+  pressed = -9; say(); sfx.on()
 }
 function crash(o) {
-  mode = 'dead'; since = 0
+  mode = 'dead'; since = 0; sfx.crash()
   const onTop = !o.hang && y + REST > o.h
   ground = onTop ? o.h : 0
   speed = onTop ? 0 : -110                    // knocked back a little
@@ -173,12 +210,14 @@ function step(dt) {
     speed = Math.min(FAST, speed + ACCEL * dt)
     const before = Math.floor(score / 100)
     score += speed * dt / 27
-    if (Math.floor(score / 100) > before) pulse = 1
+    if (Math.floor(score / 100) > before) { pulse = 1; sfx.hundred() }
     if ((gap -= speed * dt) < 0) spawn()
   } else speed *= Math.exp(-7 * dt)
   pulse = Math.max(0, pulse - dt * 1.6)
 
-  const noon = mode === 'run' ? Math.floor(score / DAY_EVERY) % 2 : 0
+  const was = noon
+  noon = mode === 'run' ? Math.floor(score / DAY_EVERY) % 2 : 0
+  if (noon !== was && mode === 'run' && since > .1) sfx.room()
   day += Math.max(-dt / .8, Math.min(dt / .8, noon - day))
 
   scroll += speed * dt
@@ -190,7 +229,7 @@ function step(dt) {
     ang += (target - ang) * Math.min(1, dt / Math.max(left, dt))
     y += vy * dt - GRAVITY * dt * dt / 2; vy -= GRAVITY * dt
     if (y <= ground && vy <= 0) {
-      y = ground; vy = ang = target = 0; air = false
+      y = ground; vy = ang = target = 0; air = false; sfx.land()
       if (mode === 'run' && now - pressed < .12) jump()   // pressed just before landing
     }
   }
@@ -228,12 +267,12 @@ function drawThings(light, cy, p) {
     } else { box(o.x, -o.h, o.w, o.h + 1, [5, 5, 0, 0]); paint(col('raised'), light) }
   }
 
-  g.save(); g.translate(PX, -cy); g.rotate(ang)
+  g.save(); g.translate(PX, -cy); g.rotate(turn())
   const mark = f => { g.save(); g.scale(K, K); g.translate(-50, -61.43); f(); g.restore() }
   if (day < 1) {
     g.globalAlpha = 1 - day
     // The room does not spin, so the glass highlight is turned back to stay top left
-    const c = Math.cos(ang), s = Math.sin(ang), at = (a, b) => [a * c + b * s + 50, b * c - a * s + 61.43]
+    const a0 = turn(), c = Math.cos(a0), s = Math.sin(a0), at = (a, b) => [a * c + b * s + 50, b * c - a * s + 61.43]
     const sheen = (...stops) => { const l = g.createLinearGradient(...at(-32, -44), ...at(32, 34)); stops.forEach(([o, k]) => l.addColorStop(o, k)); return l }
     mark(() => {
       g.fillStyle = sheen([0, '#2a2521'], [.45, '#181512'], [1, '#100e0c']); g.fill(TRI)
@@ -250,7 +289,7 @@ function drawThings(light, cy, p) {
 }
 
 function draw() {
-  const z = S * dpr, below = innerHeight / S - H, p = power(), cy = Math.max(y + REST, ground + reach(ang))
+  const z = S * dpr, below = innerHeight / S - H, p = power(), cy = Math.max(y + REST, ground + reach(turn()))
   const L = p * (1 - day)
   g.setTransform(z, 0, 0, z, 0, floor * dpr)
   g.fillStyle = col('wall'); g.fillRect(0, -H - 1, W + 1, H + below + 2)
@@ -311,15 +350,17 @@ function frame(t) {
 }
 
 // ---- Input ----
-const JUMPS = ['Space', 'ArrowUp', 'KeyW', 'Enter'], onLink = e => $('home').contains(e.target)
+const JUMPS = ['Space', 'ArrowUp', 'KeyW', 'Enter'], onLink = e => e.target.closest?.('a,button')
 addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey || (onLink(e) && e.code === 'Enter')) return
-  if (JUMPS.includes(e.code)) { e.preventDefault(); if (!e.repeat) press() }
+  if (e.ctrlKey || e.metaKey || e.altKey || (onLink(e) && /Enter|Space/.test(e.code))) return
+  if (e.code === 'KeyM' && !e.repeat) toggleMute()
+  if (JUMPS.includes(e.code)) { e.preventDefault(); wake(); if (!e.repeat) press() }
   if (e.code === 'ArrowDown' || e.code === 'KeyS') { e.preventDefault(); drop() }
 })
 addEventListener('keyup', e => { if (JUMPS.includes(e.code)) release() })
-addEventListener('pointerdown', e => { if (!onLink(e) && e.button === 0) press() })
-addEventListener('pointerup', release)
+addEventListener('pointerdown', e => { if (!onLink(e) && e.button === 0) { wake(); press() } })
+addEventListener('pointerup', () => { if (audio) wake(); release() })
+$('mute').addEventListener('click', e => { toggleMute(); if (e.detail) $('mute').blur() })
 addEventListener('pointercancel', release)
 addEventListener('contextmenu', e => { if (!onLink(e)) e.preventDefault() })
 function pause() { release(); if (mode === 'run') { mode = 'pause'; say('Paused', `${verb} to carry on`) } }
@@ -327,7 +368,7 @@ addEventListener('blur', pause)
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause() })
 addEventListener('resize', resize)
 
-resize(); showBest()
+resize(); showBest(); showMute()
 say(`${verb} to start`, 'Hold for a higher jump')
 requestAnimationFrame(frame)
 </script>
