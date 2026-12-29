@@ -334,14 +334,15 @@ function draw() {
 
 // ---- Sharing: a picture of the mark with the score beside it, and the link as its caption ----
 function card(type) {
-  const c = document.createElement('canvas'), n = Math.floor(score), screen = g, was = day, q = 4.2
-  c.width = 1200; c.height = 630; g = c.getContext('2d'); day = 0
+  const c = document.createElement('canvas'), n = Math.floor(score), screen = g, was = day, q = 3.4, w = 92 * q
+  c.width = 600; c.height = 315; g = c.getContext('2d'); day = 0
+  g.scale(.5, .5)                              // laid out at 1200 x 630, drawn at half size
   g.font = '600 230px "Schibsted Grotesk",system-ui,sans-serif'; g.letterSpacing = '-9px'
-  const left = (1200 - 385 - 60 - g.measureText(n).width) / 2, x = left + 192, y = 355
+  const left = (1200 - w - 60 - g.measureText(n).width) / 2, x = left + w / 2, y = 315 + 9.4 * q
   g.fillStyle = col('wall'); g.fillRect(0, 0, 1200, 630)
   g.fillStyle = falloff(x, y, 560, .26); g.fillRect(0, 0, 1200, 630)
-  g.fillStyle = col('ink'); g.fillText(n, left + 445, 397)
-  g.translate(x, y); puck(q, 1, light(q))
+  g.fillStyle = col('ink'); g.fillText(n, left + w + 60, 397)
+  g.translate(x, y); puck(q, 1, light(q / 2))
   g = screen; day = was
   return new Promise(done => c.toBlob(done, type, .92))
 }
