@@ -49,7 +49,7 @@ const touch = matchMedia('(pointer: coarse)').matches
 // ---- Tuning ----
 const GRAVITY = 2150, JUMP = 688, HOP = 340   // HOP: upward speed left after an early release
 const SLOW = 270, FAST = 560, ACCEL = 4.5     // units per second
-const SPIN = 1                                // thirds of a turn per jump
+const SPIN = calm ? 1 : 3                     // thirds of a turn in a full jump; shorter jumps turn less
 const DAY_EVERY = 250                         // points between night and daylight
 const K = .56, PX = 72, HIT = 13              // triangle scale, position, collision radius
 
@@ -70,7 +70,7 @@ const col = (k, a = 1) => `rgba(${PAL[k][0].map((v, i) => Math.round(v + (PAL[k]
 // ---- State ----
 let W, H, S, dpr, floor, glow
 let mode = 'idle', since = 0, day = 0, scroll = 0, speed = 0, score = 0, shown = -1, best = 0
-let y = 0, vy = 0, ang = 0, target = 0, ground = 0, air = false, held = false, pressed = -9, now = 0
+let y = 0, vy = 0, ang = 0, rate = 0, spin, ground = 0, air = false, held = false, pressed = -9, now = 0
 let things = [], gap = 0, pulse = 0, noon = 0
 try { best = +localStorage.getItem('triangle-best') || 0 } catch {}
 
@@ -140,20 +140,27 @@ function toggleMute() {
 }
 
 // ---- Moves ----
-// The mark repeats every 120°, so any whole number of thirds lands flat. The rate follows from the time left in the air.
-const aim = () => { target = SPIN * THIRD }
-// Eased, so the turn starts and settles softly
-const turn = () => { const u = target ? ang / target : 0; return target * u * u * (3 - 2 * u) }
+// The mark repeats every 120°, so it can land on any of its three faces. Pick the third of a turn
+// that suits the time left in the air, then curve there from the current angle and rate.
+function aim() {
+  const time = airtime(), natural = ang / THIRD + SPIN * time * GRAVITY / (2 * JUMP)
+  spin = { from: ang, rate, to: Math.max(Math.ceil(ang / THIRD - 1e-6), Math.round(natural)) * THIRD, time, t: 0 }
+}
+function turn(dt) {
+  const { from, to, time } = spin, u = time > dt ? Math.min(1, (spin.t += dt) / time) : 1, was = ang
+  ang = from + (to - from) * u * u * (3 - 2 * u) + spin.rate * time * u * (1 - u) ** 2
+  rate = (ang - was) / dt
+}
 const airtime = () => (vy + Math.sqrt(Math.max(0, vy * vy + 2 * GRAVITY * (y - ground)))) / GRAVITY
 
 function jump() {
-  vy = JUMP; air = true; pressed = -9; ang = 0
+  vy = JUMP; air = true; pressed = -9; ang = rate = 0
   aim(); sfx.jump()
   if (!held) release()
 }
 function release() {
   held = false
-  if (mode === 'run' && air && vy > HOP) { vy = HOP }
+  if (mode === 'run' && air && vy > HOP) { vy = HOP; aim() }
 }
 function press() {
   if (held) return
@@ -163,10 +170,10 @@ function press() {
   else if (mode === 'idle' || since > .45) start()
 }
 function drop() {
-  if (mode === 'run' && air && vy > -JUMP) { vy = -JUMP }
+  if (mode === 'run' && air && vy > -JUMP) { vy = -JUMP; aim() }
 }
 function start() {
-  mode = 'run'; since = score = y = vy = ang = target = ground = pulse = 0
+  mode = 'run'; since = score = y = vy = ang = rate = ground = pulse = 0
   air = false; things = []; speed = SLOW; gap = 260
   pressed = -9; say(); sfx.on()
 }
@@ -225,11 +232,10 @@ function step(dt) {
   if (things[0]?.x < -60) things.shift()
 
   if (air) {
-    const left = airtime()
-    ang += (target - ang) * Math.min(1, dt / Math.max(left, dt))
+    turn(dt)
     y += vy * dt - GRAVITY * dt * dt / 2; vy -= GRAVITY * dt
     if (y <= ground && vy <= 0) {
-      y = ground; vy = ang = target = 0; air = false; sfx.land()
+      y = ground; vy = ang = rate = 0; air = false; sfx.land()
       if (mode === 'run' && now - pressed < .12) jump()   // pressed just before landing
     }
   }
@@ -267,12 +273,12 @@ function drawThings(light, cy, p) {
     } else { box(o.x, -o.h, o.w, o.h + 1, [5, 5, 0, 0]); paint(col('raised'), light) }
   }
 
-  g.save(); g.translate(PX, -cy); g.rotate(turn())
+  g.save(); g.translate(PX, -cy); g.rotate(ang)
   const mark = f => { g.save(); g.scale(K, K); g.translate(-50, -61.43); f(); g.restore() }
   if (day < 1) {
     g.globalAlpha = 1 - day
     // The room does not spin, so the glass highlight is turned back to stay top left
-    const a0 = turn(), c = Math.cos(a0), s = Math.sin(a0), at = (a, b) => [a * c + b * s + 50, b * c - a * s + 61.43]
+    const c = Math.cos(ang), s = Math.sin(ang), at = (a, b) => [a * c + b * s + 50, b * c - a * s + 61.43]
     const sheen = (...stops) => { const l = g.createLinearGradient(...at(-32, -44), ...at(32, 34)); stops.forEach(([o, k]) => l.addColorStop(o, k)); return l }
     mark(() => {
       g.fillStyle = sheen([0, '#2a2521'], [.45, '#181512'], [1, '#100e0c']); g.fill(TRI)
@@ -289,7 +295,7 @@ function drawThings(light, cy, p) {
 }
 
 function draw() {
-  const z = S * dpr, below = innerHeight / S - H, p = power(), cy = Math.max(y + REST, ground + reach(turn()))
+  const z = S * dpr, below = innerHeight / S - H, p = power(), cy = Math.max(y + REST, ground + reach(ang))
   const L = p * (1 - day)
   g.setTransform(z, 0, 0, z, 0, floor * dpr)
   g.fillStyle = col('wall'); g.fillRect(0, -H - 1, W + 1, H + below + 2)
