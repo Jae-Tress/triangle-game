@@ -6,6 +6,12 @@
 <title>Triangle game · Jae Tress</title>
 <meta name="description" content="A one-button jumping game.">
 <meta name="theme-color" content="#15120f">
+<meta property="og:title" content="Triangle game">
+<meta property="og:site_name" content="Jae Tress">
+<meta property="og:description" content="A one-button jumping game.">
+<meta property="og:url" content="https://jaetress.com/triangle-game/">
+<meta property="og:image" content="https://jaetress.com/assets/icon-512.png">
+<meta name="twitter:card" content="summary">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cstyle%3Epath{fill:%2317140f}@media(prefers-color-scheme:dark){path{fill:%23efebe4}}%3C/style%3E%3Cpath fill-rule='evenodd' d='M57.79 19.5L90.21 75.64A9 9 0 0 1 82.41 89.14L17.59 89.14A9 9 0 0 1 9.79 75.64L42.21 19.5A9 9 0 0 1 57.79 19.5ZM71 61.43A21 21 0 1 0 29 61.43A21 21 0 1 0 71 61.43ZM60.5 61.43A10.5 10.5 0 1 0 39.5 61.43A10.5 10.5 0 1 0 60.5 61.43Z'/%3E%3C/svg%3E">
 <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -19,13 +25,16 @@ a{display:flex;align-items:center;gap:12px;min-height:44px;color:inherit;font-we
 header div{display:flex;align-items:center}
 button{width:44px;height:44px;margin:0 -10px 0 6px;padding:10px;border:0;border-radius:6px;background:none;color:var(--muted);cursor:pointer}
 button svg{display:block;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+#share{display:flex;align-items:center;gap:6px;width:auto;margin:0 0 -10px;padding:10px 8px;color:var(--focus);font:inherit}
+#share[hidden]{display:none}
+#share svg{width:18px}
 a:focus-visible,button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 a svg{width:24px;fill:currentColor}
 #score{font-size:28px;font-weight:600;letter-spacing:-.02em}
 #best{color:var(--muted);font-size:14px;margin-right:12px}
 #score,#best{font-variant-numeric:tabular-nums}
-#msg{position:fixed;left:var(--pad);right:var(--pad);transition:opacity .25s}
-#msg.hide{opacity:0}
+#msg{position:fixed;left:var(--pad);right:var(--pad);display:flex;align-items:flex-end;gap:20px;transition:opacity .25s,visibility .25s}
+#msg.hide{opacity:0;visibility:hidden}
 h1,p{margin:0}
 h1{font-size:28px;line-height:34px;font-weight:600;letter-spacing:-.02em}
 p{color:var(--muted)}
@@ -38,7 +47,8 @@ p{color:var(--muted)}
   <div><span id="best"></span><span id="score">0</span>
     <button id="mute" type="button" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path id="waves" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path id="cross" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button></div>
 </header>
-<div id="msg" role="status"><h1 id="head"></h1><p id="sub"></p></div>
+<div id="msg"><div role="status"><h1 id="head"></h1><p id="sub"></p></div>
+  <button id="share" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 7.5L12 3.5l4 4M6 11.5v8h12v-8"/></svg><span id="shared">Share</span></button></div>
 
 <script>
 // Units: the floor is y = 0, up is positive in the game and negative on the canvas.
@@ -100,7 +110,16 @@ function resize() {
 
 function say(head, sub) {
   $('msg').className = head ? '' : 'hide'
+  $('share').hidden = mode !== 'dead'; $('shared').textContent = 'Share'
   if (head) { $('head').textContent = head; $('sub').textContent = sub }
+}
+async function share() {
+  if (mode !== 'dead' || since < .6) return   // a jump that came a moment too late
+  const text = `▲ ${Math.floor(score)} points\nhttps://jaetress.com/triangle-game/`
+  if (touch && navigator.share) return navigator.share({ text }).catch(() => {})   // closing the sheet is fine
+  let done = 'Copied'
+  try { await navigator.clipboard.writeText(text) } catch { done = 'Could not copy' }
+  if (mode === 'dead') $('shared').textContent = done
 }
 const verb = touch ? 'Tap' : 'Press space'
 const showBest = () => $('best').textContent = best ? 'best ' + best : ''
@@ -366,6 +385,7 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { if (JUMPS.includes(e.code)) release() })
 addEventListener('pointerdown', e => { if (!onLink(e) && e.button === 0) { wake(); press() } })
 addEventListener('pointerup', () => { if (audio) wake(); release() })
+$('share').addEventListener('click', e => { share(); if (e.detail) $('share').blur() })
 $('mute').addEventListener('click', e => { toggleMute(); if (e.detail) $('mute').blur() })
 addEventListener('pointercancel', release)
 addEventListener('contextmenu', e => { if (!onLink(e)) e.preventDefault() })
