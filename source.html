@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Triangle game · Jae Tress</title>
+<meta name="theme-color" content="#15120f">
+<meta property="og:title" content="Triangle game">
+<meta property="og:description" content="A one-button jumping game.">
+<meta property="og:image" content="https://jaetress.com/assets/icon-512.png">
+<link rel="icon" href="/favicon.svg">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#efebe4;--muted:#a59d92;--violet:#c3b0ff;--pad:max(20px,env(safe-area-inset-left))}
+.day{--ink:#17140f;--muted:#5f5950;--violet:#5b3fc4}
+html,body{margin:0;height:100%;overflow:hidden;background:#15120f;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+body{font:16px/24px "Schibsted Grotesk",system-ui,sans-serif;color:var(--ink)}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+header,#msg{position:fixed;left:var(--pad);right:var(--pad);display:flex;white-space:nowrap}
+header{top:max(16px,env(safe-area-inset-top));align-items:center}
+a,button{display:flex;align-items:center;gap:6px;height:44px;padding:0 10px;border:0;border-radius:6px;background:none;color:var(--muted);font:inherit;text-decoration:none;cursor:pointer}
+a{gap:12px;margin-right:auto;padding:0;color:inherit;font-weight:600;letter-spacing:-.03em}
+a:focus-visible,button:focus-visible{outline:2px solid var(--violet)}
+svg{width:24px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+a svg{fill:currentColor;stroke:none}
+#best{color:var(--muted);font-size:14px;margin-right:12px}
+#score,h1{font-size:28px;line-height:34px;font-weight:600;letter-spacing:-.02em}
+#score,#best{font-variant-numeric:tabular-nums}
+#mute{margin:0 -10px 0 6px}
+#mute[aria-pressed=true] .on,#mute[aria-pressed=false] .off,#share[hidden]{display:none}
+#msg{align-items:flex-end;gap:12px;transition:opacity .25s,visibility .25s}
+#msg.hide{opacity:0;visibility:hidden}
+#share{margin-bottom:-10px;color:var(--violet)}
+#share svg{width:18px}
+h1,p{margin:0}
+p{color:var(--muted)}
+@media(max-width:359px){#best{display:none}}
+</style>
+</head>
+<body>
+<canvas id="c" role="img" aria-label="A glowing triangle jumping over obstacles"></canvas>
+<header>
+  <a href="https://jaetress.com/"><svg viewBox="0 0 100 100" aria-hidden="true"><path id="logo" fill-rule="evenodd" d="M57.79 19.5L90.21 75.64A9 9 0 0 1 82.41 89.14L17.59 89.14A9 9 0 0 1 9.79 75.64L42.21 19.5A9 9 0 0 1 57.79 19.5ZM71 61.43A21 21 0 1 0 29 61.43A21 21 0 1 0 71 61.43ZM60.5 61.43A10.5 10.5 0 1 0 39.5 61.43A10.5 10.5 0 1 0 60.5 61.43Z"/></svg>jae tress</a>
+  <span id="best"></span><span id="score">0</span>
+  <button id="mute" aria-label="Mute"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.500v-13L7.5 9.500z"/><path class="on" d="M15.5 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/><path class="off" d="M16 9.500l5 5M21 9.500l-5 5"/></svg></button>
+</header>
+<div id="msg"><div role="status"><h1 id="head"></h1><p id="sub"></p></div>
+  <button id="share"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 7.500L12 3.500l4 4M6 11.500v8h12v-8"/></svg><span id="shared"></span></button></div>
+
+<script>
+// ---- Tuning ---- (the floor is y = 0; a phone screen is about 440 units wide)
+const GRAVITY = 2150, JUMP = 688, HOP = 340    // HOP: upward speed left after an early release
+const SLOW = 270, FAST = 560, ACCEL = 4.5      // units per second
+const NIGHT = 45, LIGHT = 20                   // seconds before the next wall switch flips the room
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+const SPIN = calm ? 1 : 3                      // thirds of a turn in a full jump; shorter jumps turn less
+const LINK = 'https://jaetress.com/triangle-game/'
+
+// The wall, on a loop: [position, what]. s, d, D are switches (toggle, rocker, double rocker);
+// o outlet, g bathroom/kitchen outlet with test buttons, h range outlet, c coax
+const LOOP = 2280, BAY = 190
+const WALL = [[150, 's'], [150, 'o'], [470, 'o'], [510, 'c'], [860, 'o'], [1185, 'g'], [1260, 'h'], [1615, 'd'], [1660, 'o'], [2000, 'D'], [2190, 'o']]
+
+const $ = id => document.getElementById(id), cv = $('c'), THIRD = Math.PI * 2 / 3
+const touch = matchMedia('(pointer: coarse)').matches, verb = touch ? 'Tap' : 'Press space'
+const load = k => { try { return +localStorage.getItem('triangle-' + k) } catch { return 0 } }
+const save = (k, v) => { try { localStorage.setItem('triangle-' + k, +v) } catch {} }
+
+// The mark: a 100-unit box, with the ring on the triangle's center
+const K = .56, PX = 72, HIT = 13               // its scale, position and collision radius
+const TRI = new Path2D($('logo').getAttribute('d').split('Z')[0] + 'Z'), RING = new Path2D()
+RING.arc(50, 61.43, 15.75, 0, 7)
+// How far the lowest corner hangs below the center, so a spinning triangle never cuts the floor
+const reach = a => K * (9 + 37.43 * Math.max(...[0, 1, 2].map(i => -Math.cos(a + i * THIRD))))
+const REST = reach(0)
+
+// Colors: [dark room, lit room]
+const PAL = { wall: [[21, 18, 15], [239, 236, 230]], raised: [[29, 25, 21], [255, 255, 255]], edge: [[122, 113, 104], [138, 131, 120]], ink: [[239, 235, 228], [23, 20, 15]] }
+const col = (k, a = 1) => `rgba(${PAL[k][0].map((v, i) => v + (PAL[k][1][i] - v) * day | 0)},${a})`
+
+let g = cv.getContext('2d'), W, H, S, dpr, floor, glow
+let mode = 'idle', since = 0, now = 0, noon = 0, day = 0, changed = 0, scroll = 0, speed = 0, score = 0, shown = 0
+let y = 0, vy = 0, ang = 0, rate = 0, spin, ground = 0, air = false, held = false, pressed = -9
+let things = [], gap = 0, pulse = 0, best = load('best'), muted = !!load('muted'), audio
+
+// The light, drawn once per size: bloom, band, then hot core
+function light(q) {
+  const c = document.createElement('canvas'), x = c.getContext('2d')
+  c.width = c.height = 180 * q
+  x.scale(q, q); x.translate(40, 28.57)
+  for (const [p, fall, band, core, blur] of [[TRI, 3, 2, .7, 9], [RING, 8, 6, 2.2, 16]])
+    for (const [color, width, b] of [['#5a35e0', fall, blur], ['#5a35e0', fall, blur], ['#a98bff', band, blur / 4], ['#f4efff', core, 0]]) {
+      x.strokeStyle = x.shadowColor = color; x.lineWidth = width; x.shadowBlur = b * q; x.stroke(p)
+    }
+  return c
+}
+function resize() {
+  const w = innerWidth, h = innerHeight
+  dpr = Math.min(devicePixelRatio, 3)
+  S = Math.min(w / 440, h / 300, 1.7)
+  floor = Math.round(h * (h > w ? .62 : .7)); W = w / S; H = floor / S
+  cv.width = w * dpr; cv.height = h * dpr
+  $('msg').style.top = Math.min(floor + 72, h - 84) + 'px'
+  glow = light(S * dpr * K)
+}
+function say(head, sub) {
+  $('msg').className = head ? '' : 'hide'
+  $('share').hidden = mode !== 'dead'; $('shared').textContent = 'Share'
+  $('best').textContent = best ? 'best ' + best : ''
+  if (head) { $('head').textContent = head; $('sub').textContent = sub }
+}
+
+// ---- Sound: a few short tones, made on the spot ----
+function wake() {                              // browsers only allow sound after a tap or key press
+  audio ??= new (window.AudioContext || webkitAudioContext)()
+  if (audio.state !== 'running') audio.resume().catch(() => {})
+}
+function tone(from, to, length, volume, wait = 0, type = 'sine') {
+  if (!audio || muted) return
+  const o = audio.createOscillator(), v = audio.createGain(), t = audio.currentTime + wait
+  o.type = type
+  o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + length)
+  v.gain.setValueAtTime(.0001, t); v.gain.exponentialRampToValueAtTime(volume, t + .006)
+  v.gain.exponentialRampToValueAtTime(.0001, t + length)
+  o.connect(v).connect(audio.destination); o.start(t); o.stop(t + length)
+}
+const click = () => tone(1900, 240, .03, .12, 0, 'triangle')
+const sfx = {
+  on() { click(); for (const w of [.04, .14, .28]) tone(220, 233, w > .2 ? .35 : .05, .07, w, 'triangle') },
+  jump() { tone(290, 500, .14, .13) },
+  land() { tone(150, 70, .09, .16) },
+  hundred() { tone(660, 660, .1, .09); tone(990, 990, .22, .09, .09) },
+  crash() { click(); tone(300, 55, .5, .2, .02, 'triangle') }
+}
+function mute(m) { muted = m; $('mute').setAttribute('aria-pressed', m); save('muted', m) }
+
+// ---- Moves ----
+const airtime = () => (vy + Math.sqrt(Math.max(0, vy * vy + 2 * GRAVITY * (y - ground)))) / GRAVITY
+// The mark repeats every 120°, so it can land on any of its three faces. Pick the third of a turn
+// that suits the time left in the air, then curve there from the current angle and rate.
+function aim() {
+  const time = airtime(), natural = ang / THIRD + SPIN * time * GRAVITY / (2 * JUMP)
+  spin = { from: ang, rate, to: Math.max(Math.ceil(ang / THIRD - 1e-6), Math.round(natural)) * THIRD, time, t: 0 }
+}
+function turn(dt) {
+  const { from, to, time } = spin, u = time > dt ? Math.min(1, (spin.t += dt) / time) : 1, was = ang
+  ang = from + (to - from) * u * u * (3 - 2 * u) + spin.rate * time * u * (1 - u) ** 2
+  rate = (ang - was) / dt
+}
+function jump() {
+  vy = JUMP; air = true; pressed = -9
+  aim(); sfx.jump()
+  if (!held) release()
+}
+function release() {
+  held = false
+  if (mode === 'run' && air && vy > HOP) { vy = HOP; aim() }
+}
+function drop() {
+  if (mode === 'run' && air && vy > -JUMP) { vy = -JUMP; aim() }
+}
+function press() {
+  if (held) return
+  held = true
+  if (mode === 'run') { pressed = now; if (!air) jump() }
+  else if (mode === 'pause') { mode = 'run'; say() }
+  else if (mode === 'idle' || since > .45) start()
+}
+function start() {
+  mode = 'run'; since = score = y = vy = ang = rate = ground = pulse = changed = 0
+  air = false; things = []; speed = SLOW; gap = 260; pressed = -9
+  say(); sfx.on()
+}
+function crash(o) {
+  const n = Math.floor(score), record = n > best, onTop = !o.hang && y + REST > o.h
+  mode = 'dead'; since = noon = 0; sfx.crash()
+  ground = onTop ? o.h : 0
+  speed = onTop ? 0 : -110                     // knocked back a little
+  vy = Math.min(vy, 0); air = true; aim()
+  if (record) save('best', best = n)
+  say((record ? 'New best: ' : 'Score: ') + n, verb + ' to go again')
+  navigator.vibrate?.(30)
+}
+
+// ---- Obstacles: glass blocks to clear, and loose USB-C plugs to stay under ----
+function spawn() {
+  const r = Math.random(), x = W + 40
+  let w = 40
+  if (score > 120 && r < .24) things.push({ x, w: 20, h: 54, hang: 1, seed: r * 40 })
+  else if (score > 60 && r < .5) {
+    const n = speed > 380 && r < .36 ? 3 : 2
+    w = n * 24
+    for (let i = 0; i < n; i++) things.push({ x: x + i * 24, w: 22, h: 26 + 12 * ((i + (r * 100 | 0)) % 2) })
+  }
+  else things.push(r < .75 ? { x, w: 26, h: 30 } : { x, w: 20, h: 52 })
+  gap = w + speed * (1 + Math.random() * .8)
+}
+function hits(o) {
+  const cy = y + REST, lo = o.hang ? o.h : 0, hi = o.hang ? 1e4 : o.h
+  const dx = PX - Math.max(o.x, Math.min(PX, o.x + o.w)), dy = cy - Math.max(lo, Math.min(cy, hi))
+  return dx * dx + dy * dy < HIT * HIT
+}
+
+// ---- Simulation, in fixed steps so every screen plays the same ----
+function step(dt) {
+  const dx = speed * dt, laps = p => Math.floor((scroll * .3 + PX - p) / LOOP)
+  const before = WALL.map(([p]) => laps(p))
+  since += dt; now += dt; scroll += dx
+  for (const o of things) o.x -= dx
+  if (things[0]?.x < -60) things.shift()
+
+  if (mode === 'run') {
+    speed = Math.min(FAST, speed + ACCEL * dt)
+    const old = score
+    score += dx / 27
+    if (score % 100 < old % 100) { pulse = 1; sfx.hundred() }
+    if ((gap -= dx) < 0) spawn()
+    // Passing a wall switch flips it, if the room has been this way long enough
+    if (since - changed > (noon ? LIGHT : NIGHT) && WALL.some(([p, k], i) => /[sd]/i.test(k) && laps(p) > before[i])) {
+      noon = 1 - noon; changed = since; click()
+    }
+  } else speed *= Math.exp(-7 * dt)
+  pulse = Math.max(0, pulse - dt * 1.6)
+  day += Math.max(-dt * 2, Math.min(dt * 2, noon - day))
+
+  if (air) {
+    turn(dt)
+    y += vy * dt - GRAVITY * dt * dt / 2; vy -= GRAVITY * dt
+    if (y <= ground && vy <= 0) {
+      y = ground; vy = ang = rate = 0; air = false; sfx.land()
+      if (mode === 'run' && now - pressed < .12) jump()   // pressed just before landing
+    }
+  }
+  if (mode === 'run') { const o = things.find(hits); if (o) crash(o) }
+}
+
+// The light: a short flicker coming on, a shorter one going off
+function power() {
+  if (mode === 'idle') return 0
+  if (mode === 'dead') return calm ? 0 : since < .05 ? .2 : since < .1 ? .9 : Math.max(0, .7 - since * 2)
+  return calm || since > .4 ? 1 : [.7, .1, .9, .2, .5, 1][since / .07 | 0]
+}
+
+// ---- Drawing ----
+function stroke(style, width) { g.strokeStyle = style; g.lineWidth = width; g.stroke() }
+function box(x, y, w, h, r, lamp) {            // glass, then whatever light reaches it
+  g.beginPath(); g.roundRect(x, y, w, h, r)
+  g.fillStyle = col('raised'); g.fill(); stroke(col('edge'), 1)
+  g.globalAlpha = .13; g.fillStyle = lamp; g.fill()
+  g.globalAlpha = 1; stroke(lamp, 1.6)
+}
+function puck(q, p, lit) {                     // the mark, centered on its ring
+  g.save(); g.rotate(ang); g.save(); g.scale(q, q); g.translate(-50, -61.43)
+  // The room does not spin, so the glass highlight is turned back to stay top left
+  const c = Math.cos(ang), s = Math.sin(ang), at = (a, b) => [a * c + b * s + 50, b * c - a * s + 61.43]
+  const sheen = g.createLinearGradient(...at(-32, -44), ...at(32, 34))
+  for (const [o, k] of [[0, '#4a4541'], [.42, '#221e1b'], [.43, '#181512'], [1, '#100e0c']]) sheen.addColorStop(o, k)
+  const ring = (k, w) => { g.strokeStyle = k; g.lineWidth = w; g.stroke(RING) }
+  g.fillStyle = sheen; g.fill(TRI)
+  g.strokeStyle = '#7a7168'; g.lineWidth = 1.6; g.stroke(TRI)
+  ring('#0a0908', 7.6); ring('#4a433b', 5)
+  if (day) { g.globalAlpha = day; g.fillStyle = col('ink'); g.fill(TRI); ring(col('wall'), 6.5) }
+  g.restore()
+  g.globalAlpha = p * (1 - day); g.drawImage(lit, -90 * q, -90 * q, 180 * q, 180 * q)
+  g.restore()
+}
+function fitting(k, x) {                       // wall plates, drawn as one line
+  const up = /[sdD]/.test(k), rect = (x, y, w, h, r) => g.roundRect(x, y, w, h, r)
+  const line = (x, y, h) => { g.moveTo(x, y); g.lineTo(x, y + h) }
+  const dot = (x, y, r) => { g.moveTo(x + r, y); g.arc(x, y, r, 0, 7) }
+  const prongs = y => { line(-3.5, y - 5.5, 5.5); line(3.5, y - 5, 4.5); dot(0, y + 3.8, 1.7) }
+  g.save(); g.translate(x, up ? -150 : k === 'g' ? -112 : -72); g.scale(1.1, 1.1); g.beginPath()
+  const w = k === 'D' ? 50 : k === 'h' ? 46 : 30
+  rect(-w / 2, -24, w, 48, 3)
+  if (k === 'o') { for (const y of [-11, 11]) { rect(-8.5, y - 9, 17, 18, 7); prongs(y) } dot(0, 0, .8) }
+  if (k === 'g') { rect(-9, -18, 18, 36, 1.5); prongs(-10); prongs(11); rect(-5, -2.5, 4, 3, .5); rect(1, -2.5, 4, 3, .5) }
+  if (k === 'h') { dot(0, 0, 18); line(-8, -5, 9); line(8, -5, 9); line(0, 4, 8); dot(0, -9, 2.5) }
+  if (k === 'c') { dot(0, 0, 4.5); dot(0, 0, 1); dot(0, -17, .8); dot(0, 17, .8) }
+  if (k === 's') { rect(-3, -7, 6, 14, 1); rect(-2, noon ? -10 : 1, 4, 9, 1); dot(0, -17, .8); dot(0, 17, .8) }
+  if (/d/i.test(k)) for (const x of k === 'D' ? [-11, 11] : [0]) { rect(x - 8, -17, 16, 34, 1.5); rect(x - 6, noon ? -15 : 0, 12, 15, 1) }
+  g.restore()
+}
+function scene(lamp, cy, p) {
+  for (const o of things) {
+    if (o.hang) {
+      const m = o.x + 10 + (calm ? 0 : Math.sin(now * 2.2 + o.seed) * 2.5)
+      const cable = g.createLinearGradient(0, 60 - H, 0, 130 - H)   // fades out below the score
+      cable.addColorStop(0, col('edge', 0)); cable.addColorStop(1, col('edge'))
+      g.beginPath(); g.moveTo(o.x + 10, -H - 60); g.quadraticCurveTo(o.x * 2 + 20 - m, -H / 2 - 40, m, -o.h - 36)
+      stroke(cable, 4); stroke(lamp, 4)
+      box(m - 7, -o.h - 13, 14, 13, [0, 0, 4, 4], lamp); box(m - 10, -o.h - 38, 20, 26, 5, lamp)
+    } else box(o.x, -o.h, o.w, o.h + 1, [5, 5, 0, 0], lamp)
+  }
+  g.save(); g.translate(PX, -cy); puck(K, p, glow); g.restore()
+}
+function falloff(x, y, r, a) {
+  const l = g.createRadialGradient(x, y, 0, x, y, r)
+  l.addColorStop(0, `rgba(169,139,255,${a})`); l.addColorStop(.4, `rgba(140,105,250,${a * .42})`); l.addColorStop(1, 'rgba(90,53,224,0)')
+  return l
+}
+function draw() {
+  const z = S * dpr, w = W + 1, below = innerHeight / S - H + 1, far = scroll * .3
+  const p = power(), L = p * (1 - day), cy = Math.max(y + REST, ground + reach(ang))
+  const lamp = falloff(PX, -cy, 230, L)        // the one light; everything else is lit by it
+  g.setTransform(z, 0, 0, z, 0, floor * dpr)
+  g.fillStyle = col('wall'); g.fillRect(0, -H - 1, w, H + below + 1)
+  g.fillStyle = falloff(PX, -cy, 210 + pulse * 90, (.24 + pulse * .16) * L); g.fillRect(0, -H - 1, w, H + 1)
+
+  g.beginPath()
+  for (let x = -far % BAY; x < w; x += BAY) { g.moveTo(x, -H - 1); g.lineTo(x, 0) }
+  stroke(col('edge', .2), 1)
+  for (let x = -far % LOOP; x < w; x += LOOP) for (const [at, k] of WALL) if (x + at > -40 && x + at < w + 40) {
+    fitting(k, x + at); stroke(col('edge', .5), 1); g.globalAlpha = .5; stroke(lamp, 1); g.globalAlpha = 1
+  }
+
+  // The floor: a mirrored copy, fading out
+  g.save(); g.beginPath(); g.rect(0, 0, w, below); g.clip(); g.scale(1, -1); scene(lamp, cy, p); g.restore()
+  const fade = g.createLinearGradient(0, 0, 0, 58)
+  fade.addColorStop(0, col('wall', .66)); fade.addColorStop(1, col('wall'))
+  g.fillStyle = fade; g.fillRect(0, 0, w, below)
+  g.beginPath(); g.moveTo(0, .5); g.lineTo(w, .5); stroke(col('edge', .6), 1); stroke(lamp, 1.5)
+  g.beginPath()
+  for (let x = -scroll % 64; x < w; x += 64) { g.moveTo(x, 9); g.lineTo(x + 14, 9); g.moveTo(x + 38, 17); g.lineTo(x + 44, 17) }
+  stroke(col('edge', .4), 1)
+  scene(lamp, cy, p)
+
+  const n = Math.floor(score), sun = day > .5
+  if (n !== shown) $('score').textContent = shown = n
+  if (document.body.className !== (sun ? 'day' : '')) {
+    document.body.className = sun ? 'day' : ''
+    document.querySelector('[name=theme-color]').content = document.body.style.background = col('wall')
+  }
+}
+
+// ---- Sharing: a picture of the mark with the score beside it, and the link as its caption ----
+function card(type) {
+  const c = document.createElement('canvas'), n = Math.floor(score), screen = g, was = day, q = 4.2
+  c.width = 1200; c.height = 630; g = c.getContext('2d'); day = 0
+  g.font = '600 230px "Schibsted Grotesk",system-ui,sans-serif'; g.letterSpacing = '-9px'
+  const left = (1200 - 385 - 60 - g.measureText(n).width) / 2, x = left + 192, y = 355
+  g.fillStyle = col('wall'); g.fillRect(0, 0, 1200, 630)
+  g.fillStyle = falloff(x, y, 560, .26); g.fillRect(0, 0, 1200, 630)
+  g.fillStyle = col('ink'); g.fillText(n, left + 445, 397)
+  g.translate(x, y); puck(q, 1, light(q))
+  g = screen; day = was
+  return new Promise(done => c.toBlob(done, type, .92))
+}
+async function share() {
+  if (since < .6) return                       // a jump that came a moment too late
+  let done = 'Copied'
+  try {
+    if (touch && navigator.share) {
+      const files = [new File([await card('image/jpeg')], `triangle-${Math.floor(score)}.jpg`, { type: 'image/jpeg' })]
+      return await navigator.share(navigator.canShare?.({ files }) ? { files, text: LINK } : { text: LINK })
+    }
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': card('image/png'), 'text/plain': new Blob([LINK], { type: 'text/plain' }) })])
+  } catch (e) { if (e.name === 'AbortError') return; done = 'Could not share' }
+  if (mode === 'dead') $('shared').textContent = done
+}
+
+// ---- Input ----
+const JUMPS = ['Space', 'ArrowUp', 'KeyW', 'Enter'], control = e => e.target.closest?.('a,button')
+const on = (type, f, el = window) => el.addEventListener(type, f)
+on('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || (control(e) && /Enter|Space/.test(e.code))) return
+  if (e.code === 'KeyM' && !e.repeat) mute(!muted)
+  if (JUMPS.includes(e.code)) { e.preventDefault(); wake(); if (!e.repeat) press() }
+  if (e.code === 'ArrowDown' || e.code === 'KeyS') { e.preventDefault(); drop() }
+})
+on('keyup', e => { if (JUMPS.includes(e.code)) release() })
+on('pointerdown', e => { if (!control(e) && e.button === 0) { wake(); press() } })
+on('pointerup', () => { if (audio) wake(); release() })
+on('pointercancel', release)
+on('contextmenu', e => { if (!control(e)) e.preventDefault() })
+on('click', e => { if (e.detail) document.activeElement.blur() })   // so space goes back to jumping
+on('click', () => mute(!muted), $('mute'))
+on('click', share, $('share'))
+function pause() { release(); if (mode === 'run') { mode = 'pause'; say('Paused', verb + ' to carry on') } }
+on('blur', pause)
+on('visibilitychange', () => { if (document.hidden) pause() }, document)
+on('resize', resize)
+
+let last = 0, bank = 0
+function frame(t) {
+  bank += Math.min(.05, (t - last) / 1000); last = t
+  for (; bank >= 1 / 240; bank -= 1 / 240) if (mode !== 'pause') step(1 / 240)
+  draw()
+  requestAnimationFrame(frame)
+}
+resize(); mute(muted)
+say(verb + ' to start', 'Hold for a higher jump')
+requestAnimationFrame(frame)
+</script>
+</body>
+</html>
