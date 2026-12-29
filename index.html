@@ -50,7 +50,7 @@ const touch = matchMedia('(pointer: coarse)').matches
 const GRAVITY = 2150, JUMP = 688, HOP = 340   // HOP: upward speed left after an early release
 const SLOW = 270, FAST = 560, ACCEL = 4.5     // units per second
 const SPIN = calm ? 1 : 3                     // thirds of a turn in a full jump; shorter jumps turn less
-const DAY_EVERY = 250                         // points between night and daylight
+const NIGHT = 45, DAY = 30                    // seconds of each, however fast the game is going
 const K = .56, PX = 72, HIT = 13              // triangle scale, position, collision radius
 
 // ---- The mark, straight from the design system (100-unit box, ring on the centroid) ----
@@ -223,7 +223,7 @@ function step(dt) {
   pulse = Math.max(0, pulse - dt * 1.6)
 
   const was = noon
-  noon = mode === 'run' ? Math.floor(score / DAY_EVERY) % 2 : 0
+  noon = mode === 'run' && since % (NIGHT + DAY) >= NIGHT ? 1 : 0
   if (noon !== was && mode === 'run' && since > .1) sfx.room()
   day += Math.max(-dt / .8, Math.min(dt / .8, noon - day))
 
