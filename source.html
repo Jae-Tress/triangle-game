@@ -332,7 +332,8 @@ function draw() {
   }
 }
 
-// ---- Sharing: a picture of the mark with the score beside it, and the link as its caption ----
+// ---- Sharing: a picture of the mark with the score beside it. The link is copied, not sent along,
+// because WhatsApp makes it a caption and blows the picture up to fit ----
 function card(type) {
   const c = document.createElement('canvas'), n = Math.floor(score), screen = g, was = day, q = 3.4, w = 92 * q
   c.width = 300; c.height = 158; g = c.getContext('2d'); day = 0
@@ -352,7 +353,9 @@ async function share() {
   try {
     if (touch && navigator.share) {
       const files = [new File([await card('image/jpeg')], `triangle-${Math.floor(score)}.jpg`, { type: 'image/jpeg' })]
-      return await navigator.share(navigator.canShare?.({ files }) ? { files, text: LINK } : { text: LINK })
+      if (!navigator.canShare?.({ files })) return await navigator.share({ text: LINK })
+      navigator.clipboard?.writeText(LINK).then(() => { if (mode === 'dead') $('shared').textContent = 'Link copied' }, () => {})
+      return await navigator.share({ files })
     }
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': card('image/png'), 'text/plain': new Blob([LINK], { type: 'text/plain' }) })])
   } catch (e) { if (e.name === 'AbortError') return; done = 'Could not share' }
