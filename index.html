@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Triangle game · Jae Tress</title>
+<meta name="description" content="A one-button jumping game.">
+<meta name="theme-color" content="#15120f">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cstyle%3Epath{fill:%2317140f}@media(prefers-color-scheme:dark){path{fill:%23efebe4}}%3C/style%3E%3Cpath fill-rule='evenodd' d='M57.79 19.5L90.21 75.64A9 9 0 0 1 82.41 89.14L17.59 89.14A9 9 0 0 1 9.79 75.64L42.21 19.5A9 9 0 0 1 57.79 19.5ZM71 61.43A21 21 0 1 0 29 61.43A21 21 0 1 0 71 61.43ZM60.5 61.43A10.5 10.5 0 1 0 39.5 61.43A10.5 10.5 0 1 0 60.5 61.43Z'/%3E%3C/svg%3E">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#efebe4;--muted:#a59d92;--focus:#c3b0ff;--pad:max(20px,env(safe-area-inset-left))}
+.day{--ink:#17140f;--muted:#5f5950;--focus:#5b3fc4}
+html,body{margin:0;height:100%;overflow:hidden;background:#15120f;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+body{font:400 16px/24px "Schibsted Grotesk",system-ui,sans-serif;color:var(--ink);cursor:default}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+header{position:fixed;top:max(16px,env(safe-area-inset-top));left:var(--pad);right:var(--pad);display:flex;justify-content:space-between;align-items:center}
+a{display:flex;align-items:center;gap:12px;min-height:44px;color:inherit;font-weight:600;letter-spacing:-.03em;text-decoration:none;border-radius:6px}
+a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+a svg{width:24px;fill:currentColor}
+#score{font-size:28px;font-weight:600;letter-spacing:-.02em}
+#best{color:var(--muted);font-size:14px;margin-right:12px}
+#score,#best{font-variant-numeric:tabular-nums}
+#msg{position:fixed;left:var(--pad);right:var(--pad);transition:opacity .25s}
+#msg.hide{opacity:0}
+h1,p{margin:0}
+h1{font-size:28px;line-height:34px;font-weight:600;letter-spacing:-.02em}
+p{color:var(--muted)}
+</style>
+</head>
+<body>
+<canvas id="c" role="img" aria-label="A glowing triangle jumping over obstacles"></canvas>
+<header>
+  <a id="home" href="https://jaetress.com/" aria-label="jae tress, home"><svg viewBox="0 0 100 100" aria-hidden="true"><path fill-rule="evenodd" d="M57.79 19.5L90.21 75.64A9 9 0 0 1 82.41 89.14L17.59 89.14A9 9 0 0 1 9.79 75.64L42.21 19.5A9 9 0 0 1 57.79 19.5ZM71 61.43A21 21 0 1 0 29 61.43A21 21 0 1 0 71 61.43ZM60.5 61.43A10.5 10.5 0 1 0 39.5 61.43A10.5 10.5 0 1 0 60.5 61.43Z"/></svg>jae tress</a>
+  <div><span id="best"></span><span id="score">0</span></div>
+</header>
+<div id="msg" role="status"><h1 id="head"></h1><p id="sub"></p></div>
+
+<script>
+// Units: the floor is y = 0, up is positive in the game and negative on the canvas.
+const $ = id => document.getElementById(id), cv = $('c'), g = cv.getContext('2d')
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+const touch = matchMedia('(pointer: coarse)').matches
+
+// ---- Tuning ----
+const GRAVITY = 2150, JUMP = 688, HOP = 340   // HOP: upward speed left after an early release
+const SLOW = 270, FAST = 560, ACCEL = 4.5     // units per second
+const TURNS = calm ? 1 / 3 : 2                // spins per full jump
+const DAY_EVERY = 250                         // points between night and daylight
+const K = .56, PX = 72, HIT = 13              // triangle scale, position, collision radius
+
+// ---- The mark, straight from the design system (100-unit box, ring on the centroid) ----
+const TRI = new Path2D('M57.79 19.5L90.21 75.64A9 9 0 0 1 82.41 89.14L17.59 89.14A9 9 0 0 1 9.79 75.64L42.21 19.5A9 9 0 0 1 57.79 19.5Z')
+const FLAT = new Path2D('M57.79 19.5L90.21 75.64A9 9 0 0 1 82.41 89.14L17.59 89.14A9 9 0 0 1 9.79 75.64L42.21 19.5A9 9 0 0 1 57.79 19.5ZM69 61.43A19 19 0 1 0 31 61.43A19 19 0 1 0 69 61.43ZM62.5 61.43A12.5 12.5 0 1 0 37.5 61.43A12.5 12.5 0 1 0 62.5 61.43Z')
+const RING = new Path2D('M65.75 61.43A15.75 15.75 0 1 0 34.25 61.43A15.75 15.75 0 1 0 65.75 61.43Z')
+const THIRD = Math.PI * 2 / 3
+// How far the lowest corner hangs below the center at a given angle, so a spinning triangle never cuts the floor
+const reach = a => K * (9 + 37.43 * Math.max(...[0, 1, 2].map(i => -Math.cos(a + i * THIRD))))
+const REST = reach(0)
+
+// ---- Color: [night, daylight] ----
+const PAL = { wall: ['15120f', 'efece6'], raised: ['1d1915', 'ffffff'], line: ['2b2620', 'dcd8d0'], edge: ['7a7168', '8a8378'], ink: ['efebe4', '17140f'] }
+for (const k in PAL) PAL[k] = PAL[k].map(h => [0, 2, 4].map(i => parseInt(h.substr(i, 2), 16)))
+const col = (k, a = 1) => `rgba(${PAL[k][0].map((v, i) => Math.round(v + (PAL[k][1][i] - v) * day))},${a})`
+
+// ---- State ----
+let W, H, S, dpr, floor, glow
+let mode = 'idle', since = 0, day = 0, scroll = 0, speed = 0, score = 0, shown = -1, best = 0
+let y = 0, vy = 0, ang = 0, target = 0, ground = 0, air = false, held = false, pressed = -9, now = 0
+let things = [], gap = 0, pulse = 0
+try { best = +localStorage.getItem('triangle-best') || 0 } catch {}
+
+function resize() {
+  const w = innerWidth, h = innerHeight
+  dpr = Math.min(devicePixelRatio || 1, 3)
+  S = Math.min(w / 440, h / 300, 1.7)
+  W = w / S; floor = Math.round(h * (h > w ? .62 : .7)); H = floor / S
+  cv.width = w * dpr; cv.height = h * dpr
+  $('msg').style.top = Math.min(floor + 72, h - 84) + 'px'
+  // The light is drawn once: bloom, band, then hot core. Shadows blur in real pixels, hence q.
+  const q = S * dpr * K
+  glow = document.createElement('canvas')
+  glow.width = glow.height = Math.ceil(180 * q)
+  const x = glow.getContext('2d')
+  x.scale(q, q); x.translate(40, 28.57)
+  const lit = (p, fall, band, core, blur) => {
+    x.shadowColor = '#5a35e0'; x.shadowBlur = blur * q
+    x.strokeStyle = '#5a35e0'; x.lineWidth = fall; x.stroke(p); x.stroke(p)
+    x.shadowColor = '#a98bff'; x.shadowBlur = blur * q / 4
+    x.strokeStyle = '#a98bff'; x.lineWidth = band; x.stroke(p)
+    x.shadowBlur = 0
+    x.strokeStyle = '#f4efff'; x.lineWidth = core; x.stroke(p)
+  }
+  lit(TRI, 3, 2, .7, 9); lit(RING, 8, 6, 2.2, 16)
+}
+
+function say(head, sub) {
+  $('msg').className = head ? '' : 'hide'
+  if (head) { $('head').textContent = head; $('sub').textContent = sub }
+}
+const verb = touch ? 'Tap' : 'Press space'
+const showBest = () => $('best').textContent = best ? 'best ' + best : ''
+
+// ---- Moves ----
+// Spin at whatever rate lands flat. The mark repeats every 120°, so any third of a turn is a flat landing.
+function aim(turn) {
+  const left = airtime()
+  target = turn ? ang + turn : Math.max(1, Math.round((ang + left * TURNS * THIRD * 3 / (2 * JUMP / GRAVITY)) / THIRD)) * THIRD
+}
+const airtime = () => (vy + Math.sqrt(Math.max(0, vy * vy + 2 * GRAVITY * (y - ground)))) / GRAVITY
+
+function jump() {
+  vy = JUMP; air = true; pressed = -9; ang = 0
+  aim(TURNS * THIRD * 3)
+  if (!held) release()
+}
+function release() {
+  held = false
+  if (mode === 'run' && air && vy > HOP) { vy = HOP; aim() }
+}
+function press() {
+  if (held) return
+  held = true
+  if (mode === 'run') { pressed = now; if (!air) jump() }
+  else if (mode === 'pause') { mode = 'run'; say() }
+  else if (mode === 'idle' || since > .45) start()
+}
+function drop() {
+  if (mode === 'run' && air && vy > -JUMP) { vy = -JUMP; aim() }
+}
+function start() {
+  mode = 'run'; since = score = y = vy = ang = target = ground = pulse = 0
+  air = false; things = []; speed = SLOW; gap = 260
+  pressed = -9; say()
+}
+function crash(o) {
+  mode = 'dead'; since = 0
+  const onTop = !o.hang && y + REST > o.h
+  ground = onTop ? o.h : 0
+  speed = onTop ? 0 : -110                    // knocked back a little
+  vy = Math.min(vy, 0); air = true; aim()
+  const n = Math.floor(score), record = n > best
+  if (record) { best = n; try { localStorage.setItem('triangle-best', n) } catch {} }
+  showBest()
+  say(record ? `New best: ${n}` : `Score: ${n}`, `${verb} to go again`)
+  navigator.vibrate?.(30)
+}
+
+// ---- Obstacles: glass blocks to clear, and loose USB-C plugs to stay under ----
+function spawn() {
+  const r = Math.random(), x = W + 40
+  let w = 40
+  if (score > 120 && r < .24) things.push({ x, w: 20, h: 54, hang: 1, seed: r * 40 })
+  else if (score > 60 && r < .5) {
+    const n = speed > 380 && r < .36 ? 3 : 2
+    w = n * 24
+    for (let i = 0; i < n; i++) things.push({ x: x + i * 24, w: 22, h: 26 + 12 * ((i + (r * 100 | 0)) % 2) })
+  }
+  else if (r < .75) things.push({ x, w: 26, h: 30 })
+  else things.push({ x, w: 20, h: 52 })
+  gap = w + speed * (1 + Math.random() * .8)
+}
+function hits(o) {
+  const cy = y + REST, lo = o.hang ? o.h : 0, hi = o.hang ? 1e4 : o.h
+  const dx = PX - Math.max(o.x, Math.min(PX, o.x + o.w)), dy = cy - Math.max(lo, Math.min(cy, hi))
+  return dx * dx + dy * dy < HIT * HIT
+}
+
+// ---- Simulation, in fixed steps so every screen plays the same ----
+function step(dt) {
+  since += dt; now += dt
+  if (mode === 'run') {
+    speed = Math.min(FAST, speed + ACCEL * dt)
+    const before = Math.floor(score / 100)
+    score += speed * dt / 27
+    if (Math.floor(score / 100) > before) pulse = 1
+    if ((gap -= speed * dt) < 0) spawn()
+  } else speed *= Math.exp(-7 * dt)
+  pulse = Math.max(0, pulse - dt * 1.6)
+
+  const noon = mode === 'run' ? Math.floor(score / DAY_EVERY) % 2 : 0
+  day += Math.max(-dt / .8, Math.min(dt / .8, noon - day))
+
+  scroll += speed * dt
+  for (const o of things) o.x -= speed * dt
+  if (things[0]?.x < -60) things.shift()
+
+  if (air) {
+    const left = airtime()
+    ang += (target - ang) * Math.min(1, dt / Math.max(left, dt))
+    y += vy * dt - GRAVITY * dt * dt / 2; vy -= GRAVITY * dt
+    if (y <= ground && vy <= 0) {
+      y = ground; vy = ang = target = 0; air = false
+      if (mode === 'run' && now - pressed < .12) jump()   // pressed just before landing
+    }
+  }
+  if (mode === 'run') { const o = things.find(hits); if (o) crash(o) }
+}
+
+// The switch: a short flicker coming on, a shorter one going off
+function power() {
+  if (mode === 'idle') return 0
+  if (mode === 'dead') return calm ? 0 : since < .05 ? .2 : since < .1 ? .9 : Math.max(0, .5 - (since - .1) * 2)
+  if (calm || since > .4) return 1
+  return [.7, .1, .9, .2, .5, 1][since / .07 | 0]
+}
+
+// ---- Drawing ----
+function box(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r) }
+function paint(fill, light) {           // plain material first, then whatever light reaches it
+  g.fillStyle = fill; g.fill()
+  g.strokeStyle = col('edge'); g.lineWidth = 1; g.stroke()
+  g.globalAlpha = .13; g.fillStyle = light; g.fill()
+  g.globalAlpha = 1; g.strokeStyle = light; g.lineWidth = 1.6; g.stroke()
+}
+function drawThings(light, cy, p) {
+  for (const o of things) {
+    if (o.x > W + 60) continue
+    if (o.hang) {
+      const m = o.x + 10 + (calm ? 0 : Math.sin(now * 2.2 + o.seed) * 2.5), sway = Math.cos(now * 1.7 + o.seed) * 6
+      g.beginPath(); g.moveTo(o.x + 10, -H - 60); g.quadraticCurveTo(m + sway, -H / 2 - 40, m, -o.h - 36)
+      const cable = g.createLinearGradient(0, 60 - H, 0, 130 - H)   // fades out below the score
+      cable.addColorStop(0, col('edge', 0)); cable.addColorStop(1, col('edge'))
+      g.strokeStyle = cable; g.lineWidth = 4; g.stroke()
+      g.strokeStyle = light; g.lineWidth = 4; g.stroke()
+      box(m - 7, -o.h - 13, 14, 13, [0, 0, 4, 4]); paint(col('line'), light)
+      box(m - 10, -o.h - 38, 20, 26, 5); paint(col('raised'), light)
+    } else { box(o.x, -o.h, o.w, o.h + 1, [5, 5, 0, 0]); paint(col('raised'), light) }
+  }
+
+  g.save(); g.translate(PX, -cy); g.rotate(ang)
+  const mark = f => { g.save(); g.scale(K, K); g.translate(-50, -61.43); f(); g.restore() }
+  if (day < 1) {
+    g.globalAlpha = 1 - day
+    // The room does not spin, so the glass highlight is turned back to stay top left
+    const c = Math.cos(ang), s = Math.sin(ang), at = (a, b) => [a * c + b * s + 50, b * c - a * s + 61.43]
+    const sheen = (...stops) => { const l = g.createLinearGradient(...at(-32, -44), ...at(32, 34)); stops.forEach(([o, k]) => l.addColorStop(o, k)); return l }
+    mark(() => {
+      g.fillStyle = sheen([0, '#2a2521'], [.45, '#181512'], [1, '#100e0c']); g.fill(TRI)
+      g.fillStyle = sheen([0, 'rgba(255,255,255,.15)'], [.42, 'rgba(255,255,255,.04)'], [.43, 'rgba(255,255,255,0)']); g.fill(TRI)
+      g.strokeStyle = '#7a7168'; g.lineWidth = 1.6; g.stroke(TRI)
+      g.strokeStyle = '#0a0908'; g.lineWidth = 7.6; g.stroke(RING)
+      g.strokeStyle = '#4a433b'; g.lineWidth = 5; g.stroke(RING)
+    })
+    g.globalAlpha = p * (1 - day)
+    g.drawImage(glow, -90 * K, -90 * K, 180 * K, 180 * K)
+  }
+  if (day > 0) { g.globalAlpha = day; mark(() => { g.fillStyle = col('ink'); g.fill(FLAT, 'evenodd') }) }
+  g.restore()
+}
+
+function draw() {
+  const z = S * dpr, below = innerHeight / S - H, p = power(), cy = Math.max(y + REST, ground + reach(ang))
+  const L = p * (1 - day)
+  g.setTransform(z, 0, 0, z, 0, floor * dpr)
+  g.fillStyle = col('wall'); g.fillRect(0, -H - 1, W + 1, H + below + 2)
+
+  // One light in the room. Everything else is lit by this falloff.
+  const fall = (r, a) => {
+    const l = g.createRadialGradient(PX, -cy, 0, PX, -cy, r)
+    l.addColorStop(0, `rgba(169,139,255,${a * L})`); l.addColorStop(.4, `rgba(140,105,250,${a * L * .42})`); l.addColorStop(1, 'rgba(90,53,224,0)')
+    return l
+  }
+  const light = fall(230, 1)
+  g.fillStyle = fall(210 + pulse * 90, .24 + pulse * .16); g.fillRect(0, -H - 1, W + 1, H + 1)
+
+  // The wall: panel seams, and an outlet now and then
+  const far = scroll * .3, gapW = 190
+  for (let i = Math.floor(far / gapW); i * gapW - far < W + 60; i++) {
+    const x = i * gapW - far
+    g.beginPath(); g.moveTo(x, -H - 1); g.lineTo(x, 0)
+    g.strokeStyle = col('line'); g.lineWidth = 1; g.stroke()
+    g.globalAlpha = .3; g.strokeStyle = light; g.stroke(); g.globalAlpha = 1
+    if (i % 3 === 1) {
+      const slots = () => { box(x + 80, -96, 26, 40, 4); for (const b of [-85, -65]) for (const a of [89, 97]) { g.moveTo(x + a, b); g.lineTo(x + a, b + 6) } }
+      slots(); g.strokeStyle = col('line'); g.lineWidth = 1.4; g.stroke()
+      g.globalAlpha = .4; g.strokeStyle = light; g.stroke(); g.globalAlpha = 1
+    }
+  }
+
+  // The floor: a mirrored copy, fading out
+  g.fillStyle = col('wall'); g.fillRect(0, 0, W + 1, below + 1)
+  g.save(); g.beginPath(); g.rect(0, 0, W + 1, below + 1); g.clip(); g.scale(1, -1)
+  drawThings(light, cy, p); g.restore()
+  const fade = g.createLinearGradient(0, 0, 0, 58)
+  fade.addColorStop(0, col('wall', .66)); fade.addColorStop(1, col('wall'))
+  g.fillStyle = fade; g.fillRect(0, 0, W + 1, below + 1)
+  g.beginPath(); g.moveTo(0, .5); g.lineTo(W + 1, .5)
+  g.strokeStyle = col('edge', .6); g.lineWidth = 1; g.stroke(); g.strokeStyle = light; g.lineWidth = 1.5; g.stroke()
+  g.beginPath()
+  for (let x = -(scroll % 64); x < W + 64; x += 64) { g.moveTo(x, 9); g.lineTo(x + 14, 9); g.moveTo(x + 38, 17); g.lineTo(x + 44, 17) }
+  g.strokeStyle = col('edge', .4); g.lineWidth = 1; g.stroke()
+
+  drawThings(light, cy, p)
+
+  const n = Math.floor(score)
+  if (n !== shown) $('score').textContent = shown = n
+  const sun = day > .5
+  if (document.body.classList.contains('day') !== sun) {
+    document.body.classList.toggle('day', sun)
+    document.querySelector('[name=theme-color]').content = document.body.style.background = sun ? '#efece6' : '#15120f'
+  }
+}
+
+let last = 0, bank = 0
+function frame(t) {
+  bank += Math.min(.05, (t - last) / 1000); last = t
+  for (; bank >= 1 / 240; bank -= 1 / 240) if (mode !== 'pause') step(1 / 240)
+  draw()
+  requestAnimationFrame(frame)
+}
+
+// ---- Input ----
+const JUMPS = ['Space', 'ArrowUp', 'KeyW', 'Enter'], onLink = e => $('home').contains(e.target)
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || (onLink(e) && e.code === 'Enter')) return
+  if (JUMPS.includes(e.code)) { e.preventDefault(); if (!e.repeat) press() }
+  if (e.code === 'ArrowDown' || e.code === 'KeyS') { e.preventDefault(); drop() }
+})
+addEventListener('keyup', e => { if (JUMPS.includes(e.code)) release() })
+addEventListener('pointerdown', e => { if (!onLink(e) && e.button === 0) press() })
+addEventListener('pointerup', release)
+addEventListener('pointercancel', release)
+addEventListener('contextmenu', e => { if (!onLink(e)) e.preventDefault() })
+function pause() { release(); if (mode === 'run') { mode = 'pause'; say('Paused', `${verb} to carry on`) } }
+addEventListener('blur', pause)
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause() })
+addEventListener('resize', resize)
+
+resize(); showBest()
+say(`${verb} to start`, 'Hold for a higher jump')
+requestAnimationFrame(frame)
+</script>
+</body>
+</html>
