@@ -11,7 +11,8 @@ Chrome Dino game for my brand
 | Jump | Tap | Space, Up, W or Enter |
 | Higher jump | Hold | Hold |
 | Drop fast | | Down or S |
+| Mute | Speaker button | M |
 
 ## Files
 
-- `index.html`: the whole game. No build step, no libraries. Speeds, jump height and spin count are under `Tuning`.
+- `index.html`: the whole game. No build step, no libraries. Speeds, jump height and spin are under `Tuning`.
