@@ -15,4 +15,9 @@ Chrome Dino game for my brand
 
 ## Files
 
-- `index.html`: the whole game. No build step, no libraries. Speeds, jump height and spin are under `Tuning`.
+- `source.html`: the whole game, readable. Edit this one. Speeds, jump height, spin and the wall layout are under `Tuning`.
+- `index.html`: the same thing minified, which is what the site serves. Rebuild it after every edit:
+
+```
+npx html-minifier-terser --collapse-whitespace --remove-comments --minify-css true --minify-js '{"toplevel":true,"compress":{"passes":3}}' source.html -o index.html
+```
